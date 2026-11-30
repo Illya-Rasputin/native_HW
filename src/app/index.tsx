@@ -1,226 +1,178 @@
-import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { QuestionBox } from "../components/QuestionBox";
-import questions from "../data/questions.json";
-import {
-  ANSWER_OPTIONS,
-  type Answer,
-  type Question,
-} from "../models/question";
-import { getTemperamentResult } from "../models/temperament";
+import { SymbolView } from "expo-symbols";
+import { useEffect, useState } from "react";
+import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import type { Task } from "@/app/models/task";
+import TaskForm from "@/app/components/TaskForm";
+import TaskList from "./components/TaskList";
 
-const questionList: Question[] = questions;
+const api = "https://dummyjson.com/todos";
 
-type TestStage = "intro" | "test" | "result";
-
-export default function Index() {
-  const [stage, setStage] = useState<TestStage>("intro");
-  const [answers, setAnswers] = useState<Partial<Record<string, Answer>>>({});
-
-  const answeredCount = questionList.filter(
-    (question) => answers[question.id] !== undefined,
-  ).length;
-  const score = questionList.reduce((total, question) => {
-    const answer = answers[question.id];
-    const option = ANSWER_OPTIONS.find((item) => item.value === answer);
-    return total + (option?.points ?? 0);
-  }, 0);
-  const result = getTemperamentResult(score);
-
-  function handleSelectAnswer(questionId: string, answer: Answer) {
-    setAnswers((currentAnswers) => ({
-      ...currentAnswers,
-      [questionId]: answer,
-    }));
-  }
-
-  function startTest() {
-    setAnswers({});
-    setStage("test");
-  }
-
-  return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Тест на темперамент</Text>
-        <Text style={styles.subtitle}>
-          {stage === "intro"
-            ? "Дай відповіді на запитання, щоб дізнатися свій результат."
-            : stage === "test"
-              ? "Обери відповідь, яка найбільше тобі підходить."
-              : "Тест завершено."}
-        </Text>
-      </View>
-
-      {stage === "intro" && (
-        <View style={styles.panel}>
-          <Text style={styles.panelText}>
-            У тесті {questionList.length} запитань. Для кожного обери «Так»,
-            «Іноді» або «Ні».
-          </Text>
-          <ActionButton label="Почати тест" onPress={startTest} />
-        </View>
-      )}
-
-      {stage === "test" && (
-        <>
-          <Text style={styles.progress}>
-            Відповіді: {answeredCount} із {questionList.length}
-          </Text>
-          {questionList.map((question) => (
-            <QuestionBox
-              key={question.id}
-              question={question}
-              selectedAnswer={answers[question.id]}
-              onSelectAnswer={handleSelectAnswer}
-            />
-          ))}
-          <ActionButton
-            label="Завершити тест"
-            onPress={() => setStage("result")}
-            disabled={answeredCount !== questionList.length}
-          />
-          {answeredCount !== questionList.length && (
-            <Text style={styles.helperText}>
-              Дай відповіді на всі запитання, щоб завершити тест.
-            </Text>
-          )}
-        </>
-      )}
-
-      {stage === "result" && (
-        <View style={styles.panel}>
-          <Text style={styles.resultLabel}>Твій результат</Text>
-          <Text style={styles.resultTitle}>{result.title}</Text>
-          <Text style={styles.resultValue}>
-            {String(score).replace(".", ",")}{" "}
-            <Text style={styles.scoreMax}>/ {questionList.length} балів</Text>
-          </Text>
-          <Text style={styles.resultRange}>{result.range}</Text>
-          <Text style={styles.panelText}>
-            {result.description}
-          </Text>
-          <Text style={styles.helperText}>
-            «Так» — 1 бал, «Іноді» — 0,5 бала, «Ні» — 0 балів.
-          </Text>
-          <ActionButton label="Пройти тест ще раз" onPress={startTest} />
-        </View>
-      )}
-    </ScrollView>
-  );
-}
-
-type ActionButtonProps = {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
+type ApiTodo = {
+  id: number;
+  todo: string;
+  completed: boolean;
+  userId: number;
 };
 
-function ActionButton({ label, onPress, disabled = false }: ActionButtonProps) {
+type ApiResponse = {
+  todos: ApiTodo[];
+};
+
+export default function Index() {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [isTaskFormVisible, setIsTaskFormVisible] = useState(false);
+
+  useEffect(() => {
+    let isActive = true;
+
+    fetch(api)
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`Request failed (${response.status}).`);
+        }
+        return response.json();
+      })
+      .then((data: ApiResponse) => {
+        if (!isActive) return;
+        const apiTasks = data.todos.map((todo) => ({
+          id: todo.id,
+          title: todo.todo,
+          date: "Today",
+          priority: todo.userId,
+          isDone: todo.completed,
+        }));
+        const apiTaskIds = new Set(apiTasks.map((task) => task.id));
+
+        setTasks((currentTasks) => [
+          ...apiTasks,
+          ...currentTasks.filter((task) => !apiTaskIds.has(task.id)),
+        ]);
+      })
+      .catch((error: unknown) => {
+        if (isActive) {
+          Alert.alert(
+            "Unable to load tasks",
+            error instanceof Error ? error.message : "Please try again.",
+          );
+        }
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+  function toggleTask(taskId: number) {
+    setTasks((currentTasks) =>
+      currentTasks.map((task) =>
+        task.id === taskId ? { ...task, isDone: !task.isDone } : task,
+      ),
+    );
+  }
+
+  function addTask(taskData: Omit<Task, "id" | "isDone">) {
+    setTasks((currentTasks) => {
+      const id =
+        currentTasks.reduce(
+          (largestId, task) => Math.max(largestId, task.id),
+          Date.now() - 1,
+        ) + 1;
+      return [...currentTasks, { ...taskData, id, isDone: false }];
+    });
+    setIsTaskFormVisible(false);
+  }
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      style={[styles.button, disabled && styles.disabledButton]}
-    >
-      <Text style={styles.buttonText}>{label}</Text>
-    </Pressable>
+    <View style={styles.screen}>
+      <View style={styles.yellowBackdrop} />
+
+      <TaskList tasks={tasks} onToggleTask={toggleTask} />
+
+      <SafeAreaView edges={["bottom"]} style={styles.bottomSafeArea}>
+        <View style={styles.bottomBar}>
+          <SymbolView
+            name={{
+              ios: "list.bullet",
+              android: "format_list_bulleted",
+              web: "format_list_bulleted",
+            }}
+            size={22}
+            tintColor="#AEB8C6"
+          />
+          <SymbolView
+            name={{ ios: "clock", android: "schedule", web: "schedule" }}
+            size={22}
+            tintColor="#AEB8C6"
+          />
+          <Pressable
+            accessibilityLabel="Add task"
+            accessibilityRole="button"
+            onPress={() => setIsTaskFormVisible(true)}
+            style={styles.addButton}
+          >
+            <Text style={styles.addIcon}>+</Text>
+          </Pressable>
+          <SymbolView
+            name={{ ios: "bell", android: "notifications_none", web: "notifications_none" }}
+            size={22}
+            tintColor="#AEB8C6"
+          />
+          <SymbolView
+            name={{ ios: "person", android: "person_outline", web: "person_outline" }}
+            size={22}
+            tintColor="#AEB8C6"
+          />
+        </View>
+      </SafeAreaView>
+
+      <TaskForm
+        visible={isTaskFormVisible}
+        onCancel={() => setIsTaskFormVisible(false)}
+        onSubmit={addTask}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    backgroundColor: "#F3F4F6",
-    flexGrow: 1,
-    padding: 20,
-    paddingTop: 56,
+  screen: {
+    backgroundColor: "#4775C4",
+    flex: 1,
+    overflow: "hidden",
   },
-  header: {
-    marginBottom: 22,
+  yellowBackdrop: {
+    backgroundColor: "#FFE5A8",
+    height: 240,
+    position: "absolute",
+    right: 0,
+    top: 0,
+    width: "100%",
   },
-  title: {
-    color: "#111827",
-    fontSize: 28,
-    fontWeight: "700",
-  },
-  subtitle: {
-    color: "#6B7280",
-    fontSize: 15,
-    lineHeight: 22,
-    marginTop: 6,
-  },
-  panel: {
-    alignItems: "center",
+  bottomSafeArea: {
     backgroundColor: "#FFFFFF",
-    borderColor: "#E5E7EB",
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 22,
   },
-  panelText: {
-    color: "#4B5563",
-    fontSize: 16,
-    lineHeight: 24,
-    marginBottom: 20,
-    textAlign: "center",
-  },
-  progress: {
-    color: "#4B5563",
-    fontSize: 14,
-    fontWeight: "600",
-    marginBottom: 12,
-  },
-  button: {
+  bottomBar: {
     alignItems: "center",
-    alignSelf: "stretch",
-    backgroundColor: "#4338CA",
-    borderRadius: 16,
+    borderTopColor: "#EEF0F3",
+    borderTopWidth: 1,
+    flexDirection: "row",
+    height: 72,
+    justifyContent: "space-around",
+    paddingHorizontal: 10,
+  },
+  addButton: {
+    alignItems: "center",
+    backgroundColor: "#5A91EE",
+    borderRadius: 30,
+    height: 60,
     justifyContent: "center",
-    minHeight: 50,
-    paddingHorizontal: 18,
+    marginTop: -30,
+    width: 60,
   },
-  disabledButton: {
-    backgroundColor: "#A5B4FC",
-  },
-  buttonText: {
+  addIcon: {
     color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  helperText: {
-    color: "#6B7280",
-    fontSize: 14,
-    marginTop: 10,
-    textAlign: "center",
-  },
-  resultLabel: {
-    color: "#3730A3",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  resultValue: {
-    color: "#312E81",
-    fontSize: 36,
-    fontWeight: "700",
-    marginVertical: 12,
-  },
-  resultTitle: {
-    color: "#312E81",
-    fontSize: 23,
-    fontWeight: "700",
-    marginTop: 16,
-    textAlign: "center",
-  },
-  resultRange: {
-    color: "#6366F1",
-    fontSize: 15,
-    fontWeight: "600",
-    marginBottom: 14,
-  },
-  scoreMax: {
-    color: "#6366F1",
-    fontSize: 18,
-    fontWeight: "500",
+    fontSize: 38,
+    lineHeight: 42,
   },
 });
